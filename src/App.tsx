@@ -1,9 +1,8 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import InvoiceForm from './components/InvoiceForm';
 import PaymentForm from './components/PaymentForm';
 import CustomerManager from './components/CustomerManager';
-
 import './App.css';
 
 export interface InvoiceItem {
@@ -48,297 +47,355 @@ function App() {
   const [statusFilter, setStatusFilter] = useState('All');
 
   const [customers, setCustomers] = useState<Customer[]>(() => {
-  const saved = localStorage.getItem('billwise-customers');
-  return saved ? JSON.parse(saved) as Customer[] : [];
-});
+    const saved = localStorage.getItem('billwise-customers');
+    return saved ? JSON.parse(saved) as Customer[] : [];
+  });
 
   const [invoices, setInvoices] = useState<Invoice[]>(() => {
     const saved = localStorage.getItem('billwise-invoices');
     return saved ? JSON.parse(saved) as Invoice[] : [];
   });
 
+  // Handle browser and Android back navigation while the invoice form is open.
+  useEffect(() => {
+    const handlePopState = () => {
+      if (showInvoiceForm) {
+        setShowInvoiceForm(false);
+        setInvoiceToEdit(null);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [showInvoiceForm]);
+
+  const openInvoiceForm = (invoice?: Invoice) => {
+    setInvoiceToEdit(invoice || null);
+
+    window.history.pushState(
+      { billwise: 'invoice-form' },
+      '',
+      '#create-invoice'
+    );
+
+    setShowInvoiceForm(true);
+  };
+
+  const closeInvoiceForm = () => {
+    if (window.history.state?.billwise === 'invoice-form') {
+      window.history.back();
+    } else {
+      setShowInvoiceForm(false);
+      setInvoiceToEdit(null);
+    }
+  };
+
   const handleSaveInvoice = (invoice: Invoice) => {
     const updatedInvoices = invoiceToEdit
       ? invoices.map((item) =>
-        item.id === invoice.id ? invoice : item
-      )
-    : [...invoices, invoice];
+          item.id === invoice.id ? invoice : item
+        )
+      : [...invoices, invoice];
 
-  setInvoices(updatedInvoices);
-  localStorage.setItem('billwise-invoices', JSON.stringify(updatedInvoices));
+    setInvoices(updatedInvoices);
+    localStorage.setItem(
+      'billwise-invoices',
+      JSON.stringify(updatedInvoices)
+    );
 
-  if (invoiceToEdit) {
-    setSelectedInvoice(invoice);
-    setInvoiceToEdit(null);
-  }
+    if (invoiceToEdit) {
+      setSelectedInvoice(invoice);
+    }
 
-  setShowInvoiceForm(false);
-};
-const handleSaveCustomer = (customer: Customer) => {
-  const existingCustomer = customers.some(
-    (item) => item.id === customer.id
-  );
-
-  const updatedCustomers = existingCustomer
-    ? customers.map((item) =>
-        item.id === customer.id ? customer : item
-      )
-    : [...customers, customer];
-
-  setCustomers(updatedCustomers);
-  localStorage.setItem(
-    'billwise-customers',
-    JSON.stringify(updatedCustomers)
-  );
-};
-
-  const handleRecordPayment = (payment: Payment) => {
-  if (!selectedInvoice) return;
-
-  const updatedPayments = [
-    ...(selectedInvoice.payments || []),
-    payment,
-  ];
-
-  const totalPaid = updatedPayments.reduce(
-    (sum, item) => sum + item.amount,
-    0
-  );
-
-  const updatedInvoice = {
-    ...selectedInvoice,
-    payments: updatedPayments,
-    status:
-      totalPaid >= selectedInvoice.amount
-      ? 'Paid'
-      : selectedInvoice.dueDate &&
-        new Date(selectedInvoice.dueDate) < new Date(new Date().toDateString())
-        ? 'Overdue'
-        : totalPaid > 0
-          ? 'Partially Paid'
-          : 'Unpaid',
+    closeInvoiceForm();
   };
 
-  const updatedInvoices = invoices.map((invoice) =>
-    invoice.id === updatedInvoice.id ? updatedInvoice : invoice
-  );
+  const handleSaveCustomer = (customer: Customer) => {
+    const existingCustomer = customers.some(
+      (item) => item.id === customer.id
+    );
 
-  setInvoices(updatedInvoices);
-  setSelectedInvoice(updatedInvoice);
+    const updatedCustomers = existingCustomer
+      ? customers.map((item) =>
+          item.id === customer.id ? customer : item
+        )
+      : [...customers, customer];
 
-  localStorage.setItem(
-    'billwise-invoices',
-    JSON.stringify(updatedInvoices)
-  );
-};
+    setCustomers(updatedCustomers);
+    localStorage.setItem(
+      'billwise-customers',
+      JSON.stringify(updatedCustomers)
+    );
+  };
 
-const handleDeleteCustomer = (id: string) => {
-  const updatedCustomers = customers.filter(
-    (customer) => customer.id !== id
-  );
+  const handleRecordPayment = (payment: Payment) => {
+    if (!selectedInvoice) return;
 
-  setCustomers(updatedCustomers);
-  localStorage.setItem(
-    'billwise-customers',
-    JSON.stringify(updatedCustomers)
-  );
-};
+    const updatedPayments = [
+      ...(selectedInvoice.payments || []),
+      payment,
+    ];
+
+    const totalPaid = updatedPayments.reduce(
+      (sum, item) => sum + item.amount,
+      0
+    );
+
+    const updatedInvoice = {
+      ...selectedInvoice,
+      payments: updatedPayments,
+      status:
+        totalPaid >= selectedInvoice.amount
+          ? 'Paid'
+          : selectedInvoice.dueDate &&
+              new Date(selectedInvoice.dueDate) <
+                new Date(new Date().toDateString())
+            ? 'Overdue'
+            : totalPaid > 0
+              ? 'Partially Paid'
+              : 'Unpaid',
+    };
+
+    const updatedInvoices = invoices.map((invoice) =>
+      invoice.id === updatedInvoice.id ? updatedInvoice : invoice
+    );
+
+    setInvoices(updatedInvoices);
+    setSelectedInvoice(updatedInvoice);
+
+    localStorage.setItem(
+      'billwise-invoices',
+      JSON.stringify(updatedInvoices)
+    );
+  };
+
+  const handleDeleteCustomer = (id: string) => {
+    const updatedCustomers = customers.filter(
+      (customer) => customer.id !== id
+    );
+
+    setCustomers(updatedCustomers);
+    localStorage.setItem(
+      'billwise-customers',
+      JSON.stringify(updatedCustomers)
+    );
+  };
 
   const totalInvoiced = invoices.reduce(
-    (sum, invoice) => sum + invoice.amount, 0
+    (sum, invoice) => sum + invoice.amount,
+    0
   );
 
   const totalPaymentsReceived = invoices.reduce(
-  (sum, invoice) =>
-    sum + (invoice.payments || []).reduce(
-      (paymentSum, payment) => paymentSum + payment.amount, 0
-    ),
-  0
-);
-
-const totalOutstanding = totalInvoiced - totalPaymentsReceived;
-const getInvoiceStatus = (invoice: Invoice) => {
-  const totalPaid = (invoice.payments || []).reduce(
-    (sum, payment) => sum + payment.amount,
+    (sum, invoice) =>
+      sum +
+      (invoice.payments || []).reduce(
+        (paymentSum, payment) => paymentSum + payment.amount,
+        0
+      ),
     0
   );
 
-  if (totalPaid >= invoice.amount) return 'Paid';
+  const totalOutstanding = totalInvoiced - totalPaymentsReceived;
 
-  if (
-    invoice.dueDate &&
-    new Date(invoice.dueDate) < new Date(new Date().toDateString())
-  ) {
-    return 'Overdue';
+  const getInvoiceStatus = (invoice: Invoice) => {
+    const totalPaid = (invoice.payments || []).reduce(
+      (sum, payment) => sum + payment.amount,
+      0
+    );
+
+    if (totalPaid >= invoice.amount) return 'Paid';
+
+    if (
+      invoice.dueDate &&
+      new Date(invoice.dueDate) < new Date(new Date().toDateString())
+    ) {
+      return 'Overdue';
+    }
+
+    return totalPaid > 0 ? 'Partially Paid' : 'Unpaid';
+  };
+
+  const totalOverdue = invoices.filter(
+    (invoice) => getInvoiceStatus(invoice) === 'Overdue'
+  ).length;
+
+  const filteredInvoices = invoices.filter((invoice) => {
+    const matchesSearch =
+      invoice.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      invoice.customer.toLowerCase().includes(searchTerm.toLowerCase());
+
+    const matchesStatus =
+      statusFilter === 'All' ||
+      getInvoiceStatus(invoice) === statusFilter;
+
+    return matchesSearch && matchesStatus;
+  });
+
+  if (showCustomerManager) {
+    return (
+      <CustomerManager
+        customers={customers}
+        onSave={handleSaveCustomer}
+        onDelete={handleDeleteCustomer}
+        onBack={() => setShowCustomerManager(false)}
+      />
+    );
   }
 
-  return totalPaid > 0 ? 'Partially Paid' : 'Unpaid';
-};
+  if (showPaymentForm && selectedInvoice) {
+    const balance =
+      selectedInvoice.amount -
+      (selectedInvoice.payments || []).reduce(
+        (sum, payment) => sum + payment.amount,
+        0
+      );
 
-const totalOverdue = invoices.filter(
-  (invoice) => getInvoiceStatus(invoice) === 'Overdue'
-).length;
-
-const filteredInvoices = invoices.filter((invoice) => {
-  const matchesSearch =
-    invoice.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    invoice.customer.toLowerCase().includes(searchTerm.toLowerCase());
-
-  const matchesStatus =
-  statusFilter === 'All' || getInvoiceStatus(invoice) === statusFilter;
-  return matchesSearch && matchesStatus;
-});
-
-if (showCustomerManager) {
-  return (
-    <CustomerManager
-      customers={customers}
-      onSave={handleSaveCustomer}
-      onDelete={handleDeleteCustomer}
-      onBack={() => setShowCustomerManager(false)}
-    />
-  );
-}
-
-if (showPaymentForm && selectedInvoice) {
-  const balance = selectedInvoice.amount -
-    (selectedInvoice.payments || []).reduce(
-      (sum, payment) => sum + payment.amount, 0
+    return (
+      <PaymentForm
+        balance={balance}
+        onSave={(payment) => {
+          handleRecordPayment(payment);
+          setShowPaymentForm(false);
+        }}
+        onCancel={() => setShowPaymentForm(false)}
+      />
     );
-
-  return (
-    <PaymentForm
-      balance={balance}
-      onSave={(payment) => {
-        handleRecordPayment(payment);
-        setShowPaymentForm(false);
-      }}
-      onCancel={() => setShowPaymentForm(false)}
-    />
-  );
-}
+  }
 
   if (selectedInvoice) {
-  const selectedInvoicePaid = (selectedInvoice.payments || []).reduce(
-    (sum, payment) => sum + payment.amount, 0
-  );
-
-  const selectedInvoiceBalance = selectedInvoice.amount - selectedInvoicePaid;
-
-  return (
-    <main className="main-content">
-      <header className="topbar">
-        <h1>Invoice Details</h1>
-        <button onClick={() => setSelectedInvoice(null)}>
-          Back to Dashboard
-        </button>
-      </header>
-
-      <section className="welcome">
-        <h2>{selectedInvoice.id}</h2>
-        <p>Customer: {selectedInvoice.customer}</p>
-        <p>Invoice Date: {selectedInvoice.date}</p>
-        <p>Due Date: {selectedInvoice.dueDate || '—'}</p>
-        <p>Status: {getInvoiceStatus(selectedInvoice)}</p>
-        <p>Amount Paid: ETB {selectedInvoicePaid.toFixed(2)}</p>
-        <p>Remaining Balance: ETB {selectedInvoiceBalance.toFixed(2)}</p>
-
-        <h3>Products & Services</h3>
-        <h3>Payment History</h3>
-        {(selectedInvoice.payments || []).length === 0 ? (
-          <p>No payments recorded yet.</p>
-        ) : (
-          (selectedInvoice.payments || []).map((payment) => (
-            <div key={payment.id}>
-              <p>Amount: ETB {payment.amount.toFixed(2)}</p>
-              <p>Date: {payment.date}</p>
-              <p>Method: {payment.method}</p>
-            </div>
-          ))
-        )}
-
-        {(selectedInvoice.items || []).map((item, index) => (
-          <div key={index}>
-            <p>Description: {item.description}</p>
-            <p>Quantity: {item.quantity}</p>
-            <p>Unit Price: ETB {item.price.toFixed(2)}</p>
-            <p>Subtotal: ETB {(item.quantity * item.price).toFixed(2)}</p>
-          </div>
-        ))}
-
-        <h2>Total: ETB {selectedInvoice.amount.toFixed(2)}</h2>
-        <button
-          className="delete-button"
-          onClick={() => {
-            setInvoiceToEdit(selectedInvoice);
-            setSelectedInvoice(null);
-            setShowInvoiceForm(true);
-          }}
-        >
-          Edit Invoice
-        </button>
-
-        {selectedInvoiceBalance > 0 && (
-          <button onClick={() => setShowPaymentForm(true)}>
-            Record Payment
-          </button>
-        )}
-
-        <button
-  onClick={async () => {
-    const { default: generateInvoicePDF } = await import(
-      './utils/generateInvoicePDF'
+    const selectedInvoicePaid = (selectedInvoice.payments || []).reduce(
+      (sum, payment) => sum + payment.amount,
+      0
     );
 
-    generateInvoicePDF(selectedInvoice);
-  }}
->
-  Download Invoice PDF
-</button>
+    const selectedInvoiceBalance =
+      selectedInvoice.amount - selectedInvoicePaid;
 
-        <button
-          onClick={() => {
-            const confirmed = window.confirm(
-              'Are you sure you want to delete this invoice? This action cannot be undone.'
-            );
-            
-            if (confirmed) {
-              const updatedInvoices = invoices.filter(
-                (invoice) => invoice.id !== selectedInvoice.id
-              );
-              
-              setInvoices(updatedInvoices);
-              localStorage.setItem(
-                'billwise-invoices',
-                JSON.stringify(updatedInvoices)
-              );
+    return (
+      <main className="main-content">
+        <header className="topbar">
+          <h1>Invoice Details</h1>
+          <button onClick={() => setSelectedInvoice(null)}>
+            Back to Dashboard
+          </button>
+        </header>
+
+        <section className="welcome">
+          <h2>{selectedInvoice.id}</h2>
+          <p>Customer: {selectedInvoice.customer}</p>
+          <p>Invoice Date: {selectedInvoice.date}</p>
+          <p>Due Date: {selectedInvoice.dueDate || '—'}</p>
+          <p>Status: {getInvoiceStatus(selectedInvoice)}</p>
+          <p>Amount Paid: ETB {selectedInvoicePaid.toFixed(2)}</p>
+          <p>Remaining Balance: ETB {selectedInvoiceBalance.toFixed(2)}</p>
+
+          <h3>Products & Services</h3>
+
+          {(selectedInvoice.items || []).map((item, index) => (
+            <div key={index}>
+              <p>Description: {item.description}</p>
+              <p>Quantity: {item.quantity}</p>
+              <p>Unit Price: ETB {item.price.toFixed(2)}</p>
+              <p>
+                Subtotal: ETB {(item.quantity * item.price).toFixed(2)}
+              </p>
+            </div>
+          ))}
+
+          <h3>Payment History</h3>
+
+          {(selectedInvoice.payments || []).length === 0 ? (
+            <p>No payments recorded yet.</p>
+          ) : (
+            (selectedInvoice.payments || []).map((payment) => (
+              <div key={payment.id}>
+                <p>Amount: ETB {payment.amount.toFixed(2)}</p>
+                <p>Date: {payment.date}</p>
+                <p>Method: {payment.method}</p>
+              </div>
+            ))
+          )}
+
+          <h2>Total: ETB {selectedInvoice.amount.toFixed(2)}</h2>
+
+          <button
+            className="delete-button"
+            onClick={() => {
+              openInvoiceForm(selectedInvoice);
               setSelectedInvoice(null);
-            }
-          }}
-        >
-          Delete Invoice
-        </button>
+            }}
+          >
+            Edit Invoice
+          </button>
 
-      </section>
-    </main>
-  );
-}
+          {selectedInvoiceBalance > 0 && (
+            <button onClick={() => setShowPaymentForm(true)}>
+              Record Payment
+            </button>
+          )}
+
+          <button
+            onClick={async () => {
+              const { default: generateInvoicePDF } = await import(
+                './utils/generateInvoicePDF'
+              );
+
+              generateInvoicePDF(selectedInvoice);
+            }}
+          >
+            Download Invoice PDF
+          </button>
+
+          <button
+            onClick={() => {
+              const confirmed = window.confirm(
+                'Are you sure you want to delete this invoice? This action cannot be undone.'
+              );
+
+              if (confirmed) {
+                const updatedInvoices = invoices.filter(
+                  (invoice) => invoice.id !== selectedInvoice.id
+                );
+
+                setInvoices(updatedInvoices);
+                localStorage.setItem(
+                  'billwise-invoices',
+                  JSON.stringify(updatedInvoices)
+                );
+
+                setSelectedInvoice(null);
+              }
+            }}
+          >
+            Delete Invoice
+          </button>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <div className="app">
       {showInvoiceForm ? (
         <InvoiceForm
-  onSave={handleSaveInvoice}
-  initialInvoice={invoiceToEdit || undefined}
-  customers={customers}
-/>
+          onSave={handleSaveInvoice}
+          onCancel={closeInvoiceForm}
+          initialInvoice={invoiceToEdit || undefined}
+          customers={customers}
+        />
       ) : (
         <>
           <aside className="sidebar">
             <h2>Billwise</h2>
+
             <nav>
               <a href="#">Dashboard</a>
               <a href="#">Invoices</a>
+
               <a
                 href="#"
                 onClick={(e) => {
@@ -348,6 +405,7 @@ if (showPaymentForm && selectedInvoice) {
               >
                 Customers
               </a>
+
               <a href="#">Products & Services</a>
               <a href="#">Payments</a>
               <a href="#">Reports</a>
@@ -358,7 +416,8 @@ if (showPaymentForm && selectedInvoice) {
           <main className="main-content">
             <header className="topbar">
               <h1>Dashboard</h1>
-              <button onClick={() => setShowInvoiceForm(true)}>
+
+              <button onClick={() => openInvoiceForm()}>
                 Create Invoice
               </button>
             </header>
@@ -392,6 +451,7 @@ if (showPaymentForm && selectedInvoice) {
                 <h2>{invoices.length}</h2>
                 <span>Invoices created</span>
               </div>
+
               <div className="summary-card">
                 <p>Overdue Invoices</p>
                 <h2>{totalOverdue}</h2>
@@ -409,7 +469,7 @@ if (showPaymentForm && selectedInvoice) {
                     onChange={(e) => setSearchTerm(e.target.value)}
                   />
                 </div>
-                
+
                 <div className="invoice-filter">
                   <select
                     value={statusFilter}
@@ -423,7 +483,7 @@ if (showPaymentForm && selectedInvoice) {
                   </select>
                 </div>
               </div>
-                
+
               <div className="section-header">
                 <div>
                   <h2>Recent Invoices</h2>
@@ -446,7 +506,7 @@ if (showPaymentForm && selectedInvoice) {
                     <span>Amount</span>
                     <span>Status</span>
                   </div>
-                  
+
                   {filteredInvoices.map((invoice) => (
                     <div
                       className="table-header"
@@ -463,7 +523,6 @@ if (showPaymentForm && selectedInvoice) {
                     </div>
                   ))}
                 </div>
-                
               )}
             </section>
           </main>

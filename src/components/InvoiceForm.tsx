@@ -3,11 +3,12 @@ import type { Customer, Invoice } from '../App';
 
 interface InvoiceFormProps {
   onSave: (invoice: Invoice) => void;
+  onCancel: () => void;
   initialInvoice?: Invoice;
   customers: Customer[];
 }
 
-function InvoiceForm({ onSave, initialInvoice, customers }: InvoiceFormProps) {
+function InvoiceForm({ onSave, onCancel, initialInvoice, customers }: InvoiceFormProps) {
   const [customer, setCustomer] = useState(initialInvoice?.customer || '');
   const [date, setDate] = useState(initialInvoice?.date || '');
   const [dueDate, setDueDate] = useState(initialInvoice?.dueDate || '');
@@ -83,8 +84,11 @@ function InvoiceForm({ onSave, initialInvoice, customers }: InvoiceFormProps) {
   return (
     <main className="main-content">
       <header className="topbar">
-        <h1>Create Invoice</h1>
-      </header>
+  <button type="button" onClick={onCancel}>
+    ← Back to Dashboard
+  </button>
+  <h1>{initialInvoice ? 'Edit Invoice' : 'Create Invoice'}</h1>
+</header>
 
       <section className="welcome">
         <h2>Invoice Details</h2>
