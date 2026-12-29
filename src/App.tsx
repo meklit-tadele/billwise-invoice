@@ -1,5 +1,10 @@
 
 import { useEffect, useState } from 'react';
+import { supabase } from './lib/supabase';
+import type { Session } from '@supabase/supabase-js';
+import Auth from './components/Auth';
+import DataMigration from './components/DataMigration';
+
 import InvoiceForm from './components/InvoiceForm';
 import PaymentForm from './components/PaymentForm';
 import CustomerManager from './components/CustomerManager';
@@ -26,6 +31,29 @@ export interface Customer {
   address: string;
 }
 
+interface SupabaseInvoiceItem {
+  description: string;
+  quantity: number;
+  unit_price: number;
+}
+
+interface SupabasePayment {
+  id: string;
+  amount: number;
+  payment_date: string;
+  method: string | null;
+}
+
+interface SupabaseInvoice {
+  invoice_number: string;
+  invoice_date: string;
+  due_date: string;
+  status: string;
+  customers: { name: string } | null;
+  invoice_items: SupabaseInvoiceItem[];
+  payments: SupabasePayment[];
+}
+
 export interface Invoice {
   id: string;
   customer: string;
@@ -38,23 +66,134 @@ export interface Invoice {
 }
 
 function App() {
+    const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+    useEffect(() => {
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) {
+        console.error('Could not retrieve session:', error.message);
+      }
+
+      setSession(data.session);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+  useEffect(() => {
+  if (!session) return;
+
+  const setupWorkspace = async () => {
+    setWorkspaceLoading(true);
+
+    const { data, error } = await supabase.rpc('ensure_user_workspace');
+
+if (!error) {
+  setWorkspaceId(data);
+}
+
+    if (error) {
+      console.error('Workspace setup failed:', error.message);
+      alert('Could not load your business workspace: ' + error.message);
+    }
+
+    setWorkspaceLoading(false);
+  };
+
+  setupWorkspace();
+}, [session]);
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [showCustomerManager, setShowCustomerManager] = useState(false);
+  const [showDataMigration, setShowDataMigration] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [invoiceToEdit, setInvoiceToEdit] = useState<Invoice | null>(null);
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
 
-  const [customers, setCustomers] = useState<Customer[]>(() => {
-    const saved = localStorage.getItem('billwise-customers');
-    return saved ? JSON.parse(saved) as Customer[] : [];
-  });
+  const [customers, setCustomers] = useState<Customer[]>([]);
+const [invoices, setInvoices] = useState<Invoice[]>([]);
+useEffect(() => {
+  if (!workspaceId) return;
 
-  const [invoices, setInvoices] = useState<Invoice[]>(() => {
-    const saved = localStorage.getItem('billwise-invoices');
-    return saved ? JSON.parse(saved) as Invoice[] : [];
-  });
+  const loadData = async () => {
+    const { data: customerData, error: customerError } = await supabase
+      .from('customers')
+      .select('*')
+      .eq('business_id', workspaceId);
+
+    if (customerError) {
+      console.error('Could not load customers:', customerError.message);
+      return;
+    }
+
+    setCustomers(
+      (customerData || []).map((customer) => ({
+        id: customer.id,
+        name: customer.name,
+        phone: customer.phone || '',
+        email: customer.email || '',
+        address: customer.address || '',
+      }))
+    );
+
+    const { data: invoiceData, error: invoiceError } = await supabase
+  .from('invoices')
+  .select(`
+    *,
+    customers ( name ),
+    invoice_items ( description, quantity, unit_price ),
+    payments ( id, amount, payment_date, method )
+  `)
+  .eq('business_id', workspaceId);
+
+if (invoiceError) {
+  console.error('Could not load invoices:', invoiceError.message);
+  return;
+}
+
+const typedInvoices = (invoiceData || []) as unknown as SupabaseInvoice[];
+
+setInvoices(
+  typedInvoices.map((invoice) => ({
+    id: invoice.invoice_number,
+    customer: invoice.customers?.name || '',
+    date: invoice.invoice_date,
+    dueDate: invoice.due_date,
+    items: (invoice.invoice_items || []).map((item) => ({
+      description: item.description,
+      quantity: Number(item.quantity),
+      price: Number(item.unit_price),
+    })),
+    payments: (invoice.payments || []).map((payment) => ({
+      id: payment.id,
+      amount: Number(payment.amount),
+      date: payment.payment_date,
+      method: payment.method || '',
+    })),
+    amount: (invoice.invoice_items || []).reduce(
+      (sum, item) =>
+        sum + Number(item.quantity) * Number(item.unit_price),
+      0
+    ),
+    status: invoice.status,
+  }))
+);
+  };
+
+  loadData();
+}, [workspaceId]);
 
   // Handle browser and Android back navigation while the invoice form is open.
   useEffect(() => {
@@ -113,23 +252,60 @@ function App() {
     closeInvoiceForm();
   };
 
-  const handleSaveCustomer = (customer: Customer) => {
-    const existingCustomer = customers.some(
-      (item) => item.id === customer.id
-    );
+  const handleSaveCustomer = async (customer: Customer) => {
+  if (!workspaceId) {
+    alert('Business workspace is not ready.');
+    return;
+  }
 
-    const updatedCustomers = existingCustomer
-      ? customers.map((item) =>
-          item.id === customer.id ? customer : item
-        )
-      : [...customers, customer];
-
-    setCustomers(updatedCustomers);
-    localStorage.setItem(
-      'billwise-customers',
-      JSON.stringify(updatedCustomers)
-    );
+  const customerData = {
+    business_id: workspaceId,
+    name: customer.name,
+    phone: customer.phone || null,
+    email: customer.email || null,
+    address: customer.address || null,
   };
+
+  const existingCustomer = customers.some(
+    (item) => item.id === customer.id
+  );
+
+  const { data, error } = existingCustomer
+    ? await supabase
+        .from('customers')
+        .update(customerData)
+        .eq('id', customer.id)
+        .eq('business_id', workspaceId)
+        .select()
+        .single()
+    : await supabase
+        .from('customers')
+        .insert(customerData)
+        .select()
+        .single();
+
+  if (error) {
+    console.error('Customer save failed:', error.message);
+    alert('Could not save customer: ' + error.message);
+    return;
+  }
+
+  const savedCustomer: Customer = {
+    id: data.id,
+    name: data.name,
+    phone: data.phone || '',
+    email: data.email || '',
+    address: data.address || '',
+  };
+
+  setCustomers((previous) =>
+    existingCustomer
+      ? previous.map((item) =>
+          item.id === savedCustomer.id ? savedCustomer : item
+        )
+      : [...previous, savedCustomer]
+  );
+};
 
   const handleRecordPayment = (payment: Payment) => {
     if (!selectedInvoice) return;
@@ -172,17 +348,28 @@ function App() {
     );
   };
 
-  const handleDeleteCustomer = (id: string) => {
-    const updatedCustomers = customers.filter(
-      (customer) => customer.id !== id
-    );
+  const handleDeleteCustomer = async (id: string) => {
+  if (!workspaceId) {
+    alert('Business workspace is not ready.');
+    return;
+  }
 
-    setCustomers(updatedCustomers);
-    localStorage.setItem(
-      'billwise-customers',
-      JSON.stringify(updatedCustomers)
-    );
-  };
+  const { error } = await supabase
+    .from('customers')
+    .delete()
+    .eq('id', id)
+    .eq('business_id', workspaceId);
+
+  if (error) {
+    console.error('Customer deletion failed:', error.message);
+    alert('Could not delete customer: ' + error.message);
+    return;
+  }
+
+  setCustomers((previous) =>
+    previous.filter((customer) => customer.id !== id)
+  );
+};
 
   const totalInvoiced = invoices.reduce(
     (sum, invoice) => sum + invoice.amount,
@@ -234,6 +421,26 @@ function App() {
 
     return matchesSearch && matchesStatus;
   });
+
+    if (authLoading || workspaceLoading) {
+  return (
+    <div className="auth-page">
+      {authLoading ? 'Loading Billwise...' : 'Setting up your business workspace...'}
+    </div>
+  );
+}
+
+  if (!session) {
+    return <Auth onAuthSuccess={() => {}} />;
+  }
+
+  if (showDataMigration) {
+  return (
+    <DataMigration
+      onBack={() => setShowDataMigration(false)}
+    />
+  );
+}
 
   if (showCustomerManager) {
     return (
@@ -411,16 +618,33 @@ function App() {
               <a href="#">Reports</a>
               <a href="#">Settings</a>
             </nav>
+            <button
+  onClick={async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      alert(error.message);
+    }
+  }}
+>
+  Sign Out
+</button>
           </aside>
 
           <main className="main-content">
             <header className="topbar">
-              <h1>Dashboard</h1>
+  <h1>Dashboard</h1>
 
-              <button onClick={() => openInvoiceForm()}>
-                Create Invoice
-              </button>
-            </header>
+  <div>
+    <button onClick={() => setShowDataMigration(true)}>
+      Import Existing Data
+    </button>
+
+    <button onClick={() => openInvoiceForm()}>
+      Create Invoice
+    </button>
+  </div>
+</header>
 
             <section className="welcome">
               <h2>Welcome to Billwise</h2>
