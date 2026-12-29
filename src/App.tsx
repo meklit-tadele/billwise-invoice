@@ -232,25 +232,102 @@ setInvoices(
     }
   };
 
-  const handleSaveInvoice = (invoice: Invoice) => {
-    const updatedInvoices = invoiceToEdit
-      ? invoices.map((item) =>
-          item.id === invoice.id ? invoice : item
-        )
-      : [...invoices, invoice];
+  
+const handleSaveInvoice = async (invoice: Invoice) => {
+  if (!workspaceId) {
+    alert('Business workspace is not ready.');
+    return;
+  }
 
-    setInvoices(updatedInvoices);
-    localStorage.setItem(
-      'billwise-invoices',
-      JSON.stringify(updatedInvoices)
-    );
+  const selectedCustomer = customers.find(
+    (customer) => customer.name === invoice.customer
+  );
 
-    if (invoiceToEdit) {
-      setSelectedInvoice(invoice);
-    }
+  if (!selectedCustomer) {
+    alert('Please select a valid customer.');
+    return;
+  }
 
-    closeInvoiceForm();
+  const invoiceItems = invoice.items.map((item) => ({
+    description: item.description,
+    quantity: item.quantity,
+    unit_price: item.price,
+  }));
+
+  const { data, error } = await supabase.rpc('save_invoice', {
+    p_business_id: workspaceId,
+    p_invoice_number: invoice.id,
+    p_customer_id: selectedCustomer.id,
+    p_invoice_date: invoice.date,
+    p_due_date: invoice.dueDate,
+    p_items: invoiceItems,
+  });
+
+  if (error) {
+    console.error('Invoice save failed:', error.message);
+    alert('Could not save invoice: ' + error.message);
+    return;
+  }
+
+  const { data: savedInvoice, error: loadError } = await supabase
+    .from('invoices')
+    .select(`
+      *,
+      customers ( name ),
+      invoice_items ( description, quantity, unit_price ),
+      payments ( id, amount, payment_date, method )
+    `)
+    .eq('id', data)
+    .eq('business_id', workspaceId)
+    .single();
+
+  if (loadError) {
+    console.error('Invoice reload failed:', loadError.message);
+    alert('Invoice saved, but could not refresh its details. Please refresh the page.');
+    return;
+  }
+
+  const typedSavedInvoice = savedInvoice as unknown as SupabaseInvoice;
+
+  const updatedInvoice: Invoice = {
+    id: typedSavedInvoice.invoice_number,
+    customer: typedSavedInvoice.customers?.name || '',
+    date: typedSavedInvoice.invoice_date,
+    dueDate: typedSavedInvoice.due_date,
+    items: (typedSavedInvoice.invoice_items || []).map((item) => ({
+      description: item.description,
+      quantity: Number(item.quantity),
+      price: Number(item.unit_price),
+    })),
+    payments: (typedSavedInvoice.payments || []).map((payment) => ({
+      id: payment.id,
+      amount: Number(payment.amount),
+      date: payment.payment_date,
+      method: payment.method || '',
+    })),
+    amount: (typedSavedInvoice.invoice_items || []).reduce(
+      (sum, item) =>
+        sum + Number(item.quantity) * Number(item.unit_price),
+      0
+    ),
+    status: savedInvoice.status,
   };
+
+  setInvoices((previous) =>
+    invoiceToEdit
+      ? previous.map((item) =>
+          item.id === updatedInvoice.id ? updatedInvoice : item
+        )
+      : [...previous, updatedInvoice]
+  );
+
+  if (invoiceToEdit) {
+    setSelectedInvoice(updatedInvoice);
+  }
+
+  closeInvoiceForm();
+};
+
 
   const handleSaveCustomer = async (customer: Customer) => {
   if (!workspaceId) {
